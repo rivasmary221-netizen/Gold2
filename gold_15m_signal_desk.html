@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090d12"><title>Gold 15m Signal Desk</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#090d12;color:#eef3f8;font:15px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+header{padding:22px 2px 14px}h1{font-size:23px;margin:0 0 5px}small,.muted{color:#91a0b2}.pill{display:inline-block;border:1px solid #334254;border-radius:99px;padding:5px 10px;font-size:12px;color:#aebdce}
+.card{background:#121a24;border:1px solid #243244;border-radius:16px;padding:16px;margin:12px 0}.label{font-size:12px;color:#91a0b2;text-transform:uppercase;letter-spacing:.08em}.price{font-size:32px;font-weight:700;margin:6px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.value{font-size:20px;font-weight:650;margin-top:6px}.signal{font-size:28px;font-weight:800;margin:8px 0}.wait{color:#f2c66d}.up{color:#4ade80}.down{color:#fb7185}button{background:#25364a;border:1px solid #40546b;color:white;border-radius:12px;padding:12px 14px;font-size:15px;width:100%;margin-top:8px}#chart{width:100%;height:150px;display:block;margin-top:8px}.note{font-size:12px;line-height:1.45;color:#91a0b2}.row{display:flex;justify-content:space-between;gap:12px;align-items:center}.error{color:#fca5a5}.tag{font-size:12px;border-radius:6px;background:#202c3a;padding:4px 7px}
+</style>
+</head>
+<body>
+<header><div class="row"><div><h1>Gold 15-Minute Signal Desk</h1><small>Kalshi KXGOLD15M · iPhone Safari</small></div><span class="pill" id="status">Connecting…</span></div></header>
+<div class="card"><div class="label">Gold reference price · USD/oz</div><div class="price" id="gold">—</div><div class="row"><small id="goldtime">Waiting for Pyth feed</small><span class="tag" id="feedstate">LIVE FEED</span></div><canvas id="chart" width="700" height="150"></canvas></div>
+<div class="grid">
+ <div class="card"><div class="label">Kalshi market</div><div class="value" id="market">Searching…</div><small id="ticker">KXGOLD15M</small></div>
+ <div class="card"><div class="label">Market close</div><div class="value" id="close">—</div><small id="countdown">—</small></div>
+</div>
+<div class="card"><div class="label">AI-style directional read</div><div class="signal wait" id="signal">WAIT</div><div id="reason" class="muted">Collecting live observations before generating a directional read.</div><div class="row" style="margin-top:12px"><span class="label">Observed movement</span><strong id="move">—</strong></div></div>
+<div class="grid">
+ <div class="card"><div class="label">Kalshi YES bid</div><div class="value" id="yes">—</div></div>
+ <div class="card"><div class="label">Kalshi NO bid</div><div class="value" id="no">—</div></div>
+</div>
+<div class="card"><div class="label">Data & safety</div><p class="note" id="detail">This is a monitoring prototype, not an automated trading system. It does not place orders. Gold spot/reference pricing can differ from the exact Pyth 1-ounce gold index used by Kalshi settlement. Confirm the market rules and strike on Kalshi before trading.</p><button id="refresh">Refresh data</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const FEED='0x7fd2c87083dd8fd5af2486a43f40b8e444acd77fda4e96263a53421cd079c387';
+const K='https://external-api.kalshi.com/trade-api/v2';
+const H='https://hermes.pyth.network/v2';
+let prices=[], marketTicker='', marketClose=null;
+function fmt(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+async function gold(){
+ const u=H+'/updates/price/latest?ids[]='+FEED;
+ const r=await fetch(u); if(!r.ok)throw Error('Pyth HTTP '+r.status);
+ const j=await r.json(); const p=j.parsed?.[0]?.price;
+ if(!p)throw Error('Pyth price unavailable');
+ const n=Number(p.price)*Math.pow(10,Number(p.expo));
+ prices.push({t:Date.now(),p:n}); if(prices.length>90)prices.shift();
+ $('gold').textContent='$'+fmt(n); $('goldtime').textContent='Updated '+new Date().toLocaleTimeString();
+ $('feedstate').textContent='CONNECTED'; draw(); signal();
+}
+async function kalshi(){
+ const u=K+'/markets?series_ticker=KXGOLD15M&status=open&limit=20';
+ const r=await fetch(u); if(!r.ok)throw Error('Kalshi HTTP '+r.status);
+ const j=await r.json(); const a=j.markets||[];
+ if(!a.length){$('market').textContent='No open market found';return}
+ a.sort((x,y)=>new Date(x.close_time||x.expiration_time)-new Date(y.close_time||y.expiration_time));
+ const m=a[0]; marketTicker=m.ticker; marketClose=m.close_time||m.expiration_time;
+ $('market').textContent=m.title||m.ticker; $('ticker').textContent=m.ticker;
+ $('close').textContent=marketClose?new Date(marketClose).toLocaleTimeString():'—';
+ const y=m.yes_bid_dollars??(m.yes_bid!=null?m.yes_bid/100:null);
+ const n=m.no_bid_dollars??(m.no_bid!=null?m.no_bid/100:null);
+ $('yes').textContent=y==null?'—':(Number(y)*100).toFixed(1)+'¢';
+ $('no').textContent=n==null?'—':(Number(n)*100).toFixed(1)+'¢';
+}
+function signal(){
+ if(prices.length<4){$('signal').textContent='WAIT';$('reason').textContent='Waiting for enough fresh price observations.';return}
+ const first=prices[0].p,last=prices[prices.length-1].p,delta=(last-first)/first*100;
+ $('move').textContent=(delta>=0?'+':'')+delta.toFixed(3)+'%';
+ const strong=Math.abs(delta)>=0.025;
+ let s='WAIT',why='Movement is too small or observations are too limited; avoid forcing a trade.';
+ if(strong){s=delta>0?'UP':'DOWN';why='Short-term reference price momentum is '+(delta>0?'positive':'negative')+'. This is a preliminary read, not a calibrated probability.'}
+ $('signal').textContent=s;$('signal').className='signal '+(s==='UP'?'up':s==='DOWN'?'down':'wait');$('reason').textContent=why;
+}
+function draw(){const c=$('chart'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);if(prices.length<2)return;let vals=prices.map(x=>x.p),lo=Math.min(...vals),hi=Math.max(...vals);if(hi===lo)hi=lo+1;ctx.strokeStyle='#4ade80';ctx.lineWidth=3;ctx.beginPath();vals.forEach((v,i)=>{let x=i/(vals.length-1)*c.width,y=c.height-8-(v-lo)/(hi-lo)*(c.height-16);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
+async function refresh(){ $('status').textContent='Updating…';let errs=[];await Promise.all([gold().catch(e=>errs.push('Gold: '+e.message)),kalshi().catch(e=>errs.push('Kalshi: '+e.message))]);$('status').textContent=errs.length?'Feed issue':'Connected';$('detail').textContent=errs.length?errs.join(' · ')+' — Some Safari/network environments block cross-origin requests. This prototype does not trade.':'Feeds responded. Gold index feed and Kalshi public market data are connected. Always verify exact market rules and strike on Kalshi.'}
+$('refresh').onclick=refresh;refresh();setInterval(refresh,10000);setInterval(()=>{if(marketClose){let ms=new Date(marketClose)-Date.now();$('countdown').textContent=ms>0?Math.floor(ms/60000)+'m '+Math.floor(ms%60000/1000)+'s remaining':'Market closing/closed';}},1000);
+</script>
+</body></html>
